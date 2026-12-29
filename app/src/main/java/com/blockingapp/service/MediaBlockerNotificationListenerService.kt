@@ -11,6 +11,7 @@ import android.service.notification.NotificationListenerService
 import android.widget.Toast
 import com.blockingapp.BlockerRepository
 import com.blockingapp.MusicSettings
+import com.blockingapp.TemporaryPause
 import com.blockingapp.data.BlockedApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +106,10 @@ class MediaBlockerNotificationListenerService : NotificationListenerService() {
      * synchronization.
      */
     private fun enforceTick() {
+        if (TemporaryPause.isActive()) {
+            lastAccrualAt = 0L
+            return
+        }
         val playing = playingMusicControllers()
         if (playing.isEmpty()) {
             lastAccrualAt = 0L

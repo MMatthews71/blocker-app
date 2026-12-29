@@ -91,6 +91,10 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        binding.btnEnableUsageAccess.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        }
+
         binding.btnBatteryCard.setOnClickListener {
             startActivity(
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -110,7 +114,9 @@ class MainActivity : AppCompatActivity() {
             viewModel.apps.collect { apps -> adapter.submitList(apps) }
         }
 
-        viewModel.dailyState.observe(this) { updateStatusText() }
+        viewModel.dailyState.observe(this) {
+            updateStatusText()
+        }
 
         setupMusicLimitSlider()
     }
@@ -226,6 +232,7 @@ class MainActivity : AppCompatActivity() {
         refreshNotificationListenerStatus()
         refreshNotificationsStatus()
         refreshOverlayStatus()
+        refreshUsageAccessStatus()
         refreshBatteryStatus()
         refreshBackgroundRestrictionStatus()
         refreshUninstallCard()
@@ -374,6 +381,11 @@ class MainActivity : AppCompatActivity() {
     private fun refreshOverlayStatus() {
         val granted = Settings.canDrawOverlays(this)
         binding.cardOverlay.visibility = if (granted) View.GONE else View.VISIBLE
+    }
+
+    private fun refreshUsageAccessStatus() {
+        val granted = UsageAccess.isGranted(this)
+        binding.cardUsageAccess.visibility = if (granted) View.GONE else View.VISIBLE
     }
 
     private fun enableNotifications() {

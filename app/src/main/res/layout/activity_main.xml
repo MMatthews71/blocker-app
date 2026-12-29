@@ -6,6 +6,17 @@
     android:orientation="vertical"
     android:background="@color/background">
 
+    <androidx.core.widget.NestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
     <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -198,6 +209,54 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:text="Disable Battery Optimization"
+                android:textSize="13sp" />
+
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Setup card: only shown when Usage Access is not granted. Usage Access
+         lets the blocker confirm the foreground app via UsageStatsManager, which
+         catches apps (e.g. Instagram) that don't always fire an accessibility
+         window-state event when resumed from Recents. -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardUsageAccess"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="8dp"
+        app:cardCornerRadius="12dp"
+        app:cardElevation="4dp"
+        app:cardBackgroundColor="@color/warning_surface">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Some apps can slip past the blocker"
+                android:textStyle="bold"
+                android:textSize="16sp"
+                android:textColor="@color/text_primary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Grant Usage Access so the blocker can double-check which app is in front (apps like Instagram don't always report it in time when resumed from Recents)."
+                android:textSize="14sp"
+                android:textColor="@color/text_secondary" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnEnableUsageAccess"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Grant Usage Access"
                 android:textSize="13sp" />
 
         </LinearLayout>
@@ -454,12 +513,19 @@
         android:textSize="13sp"
         android:textColor="@color/text_secondary" />
 
+    <!-- wrap_content + nested scrolling disabled so the whole page scrolls as
+         one inside the NestedScrollView, instead of the app list scrolling on
+         its own while the setup cards above it stay stuck off-screen. -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvApps"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:nestedScrollingEnabled="false"
         android:clipToPadding="false"
         android:paddingBottom="16dp" />
+
+    </LinearLayout>
+
+    </androidx.core.widget.NestedScrollView>
 
 </LinearLayout>

@@ -13,7 +13,9 @@ import androidx.core.app.NotificationCompat
 import com.blockingapp.BlockerRepository
 import com.blockingapp.FocusApp
 import com.blockingapp.R
+import com.blockingapp.TemporaryPause
 import com.blockingapp.UninstallGate
+import com.blockingapp.UsageAccess
 import com.blockingapp.ui.BlockActivity
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,9 +39,14 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     private var blockedPackages: Set<String> = emptySet()
 
     // Polling safety net. Window-state events only fire when a window first
-    // appears — not while scrolling inside an already-open app. If the process
-    // was killed during idle and rebound mid-scroll, no event fires until you
-    // navigate elsewhere. Polling the live foreground window catches it fast.
+    // appears — not while scrolling inside an already-open app, and not
+    // reliably when an app's existing task/window is simply brought back to
+    // front (Instagram does this when resumed from Recents or a notification,
+    // so it can slip past the event-based check entirely). If the process was
+    // killed during idle and rebound mid-scroll, no event fires until you
+    // navigate elsewhere either. Polling the current foreground app — via
+    // UsageStatsManager first, the live accessibility window as a fallback —
+    // catches all of that fast.
     private val pollRunnable = object : Runnable {
         override fun run() {
             // Never let an exception here kill the service — it would take the
@@ -107,7 +114,13 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) return // never block our own app
+        if (pkg == packageName) {
+            // Never block our own app — and record it as the foreground app so
+            // the polling safety net doesn't act on a stale blocked package
+            // while one of our screens (e.g. the block screen) is up.
+            lastForegroundPackage = pkg
+            return
+        }
 
         // Uninstall protection: bounce the user away from the screens they'd use
         // to delete the app or turn off protection, unless the 24-hour wait has
@@ -191,8 +204,21 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     }
 
     private fun checkAndBlockForeground() {
-        val live = rootInActiveWindow?.packageName?.toString()
-        if (live != null && live != packageName) lastForegroundPackage = live
+        // Primary signal: the system's own foreground-app tracking. Some apps
+        // (Instagram among them) resume their existing task from Recents/a
+        // notification without tearing the window down first, which means no
+        // TYPE_WINDOW_STATE_CHANGED event ever fires for them — the only thing
+        // left to notice they're back in front is this. It also doesn't depend
+        // on the accessibility tree, so it isn't affected by whatever makes
+        // `rootInActiveWindow` occasionally return a stale/null package while a
+        // heavy app like Instagram is still settling onto screen.
+        val usageStatsLive = UsageAccess.currentForegroundPackage(this, windowMs = POLL_INTERVAL_MS * 3)
+        val live = usageStatsLive ?: rootInActiveWindow?.packageName?.toString()
+        // Our own UI (e.g. the block screen) is in front: nothing to
+        // block, and the stale lastForegroundPackage from before it opened must
+        // not re-launch the block screen over it.
+        if (live == packageName) return
+        if (live != null) lastForegroundPackage = live
 
         val candidates = setOfNotNull(live, lastForegroundPackage)
         for (pkg in candidates) {
@@ -222,7 +248,7 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     }
 
     private fun isOnBreakFast(): Boolean =
-        System.currentTimeMillis() < inMemoryBreakEndsAt
+        System.currentTimeMillis() < inMemoryBreakEndsAt || TemporaryPause.isActive()
 
     private fun launchBlockActivity() {
         val intent = Intent(this, BlockActivity::class.java).apply {

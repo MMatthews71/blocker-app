@@ -48,9 +48,19 @@ object UninstallGate {
         }
     }
 
+    /**
+     * Whether escape-route guarding is armed yet. Protection stays dormant until
+     * the user has confirmed the background-usage setting change, because reaching
+     * that setting means visiting the app-info screen — which the guard would
+     * otherwise bounce them straight back off of, trapping them before setup is
+     * even finished. Once they've marked it done, protection turns on.
+     */
+    fun isArmed(context: Context): Boolean =
+        SetupPrefs.isBackgroundRestrictionHandled(context)
+
     /** Whether the accessibility service should block routes to uninstall/deactivate. */
     fun shouldGuard(context: Context, now: Long = System.currentTimeMillis()): Boolean =
-        state(context, now) != State.OPEN
+        isArmed(context) && state(context, now) != State.OPEN
 
     /** Start the 24-hour countdown. */
     fun requestUninstall(context: Context) {

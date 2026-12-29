@@ -40,7 +40,10 @@ class BlockerRepository private constructor(db: AppDatabase) {
         return state.breaksUsed < MAX_BREAKS
     }
 
-    /** Returns the breakEndsAt timestamp, or -1 if no breaks remain. */
+    /**
+     * Returns the breakEndsAt timestamp, or -1 if a break can't be taken
+     * because no breaks remain today.
+     */
     suspend fun startBreak(): Long {
         val state = getDailyState()
         if (state.breaksUsed >= MAX_BREAKS) return -1L
