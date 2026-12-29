@@ -48,7 +48,44 @@ object FeatureBlocks {
         /** A text field. */
         val editable: Boolean = false,
         /** Where it is on screen. */
-        val bounds: Bounds? = null
+        val bounds: Bounds? = null,
+        /** True if this node currently has room to scroll backward (e.g. up/left) at all. */
+        val canScrollBackward: Boolean = false,
+        val scrollable: Boolean = false
+    )
+
+    /**
+     * Takes over input on part of a screen while [area] finds it there: nothing
+     * under it can be scrolled, everything from [blackTop] down is drawn black,
+     * and a tap above that is passed through as a click on whatever's under it.
+     * Because the shield itself handles those taps, it knows the instant one
+     * leaves the screen (and drops at once) instead of waiting for the app's
+     * accessibility events to catch up — that wait is what made a black patch
+     * that follows the screen visibly lag behind it.
+     */
+    data class Shield(
+        val area: AreaFinder,
+        /** Where the black starts; null means the whole [area] is black. */
+        val blackTop: (List<ScreenNode>) -> Int?,
+        /** A passed-through tap that opens a popup over this screen: the black stays, touches go to the popup. */
+        val popupOn: (ScreenNode) -> Boolean = { false },
+        /**
+         * A passed-through tap that opens something full-screen straight over
+         * this screen (e.g. a story): the shield drops a moment after it rather
+         * than waiting for the app to say so, which can take most of a second.
+         */
+        val fullScreenOn: (ScreenNode) -> Boolean = { false },
+        /** A tap elsewhere in the app that comes back to this screen: put the shield back at once. */
+        val openedBy: (ScreenNode) -> Boolean = { false },
+        /** The activity this screen lives in, to put the shield back at once on returning to it. */
+        val activity: String? = null,
+        /**
+         * Text or descriptions only this screen shows, found with one quick
+         * search rather than a full scan: watched for after leaving the screen
+         * through the shield (e.g. into a story), to cover it again the moment
+         * it's back.
+         */
+        val markers: List<String> = emptyList()
     )
 
     data class Section(
@@ -87,7 +124,8 @@ object FeatureBlocks {
          */
         val covers: List<ScreenFinder> = emptyList(),
         /** Whole areas to black out (taps swallowed too) while they're showing. */
-        val blackouts: List<Blackout> = emptyList()
+        val blackouts: List<Blackout> = emptyList(),
+        val shield: Shield? = null
     ) {
         /** Short name for dialogs and the app list, e.g. "Discover & Spotlight". */
         val name: String get() = sections.map { it.name }.distinct().joinToString(" & ")
@@ -96,6 +134,11 @@ object FeatureBlocks {
     private fun first(match: (ScreenNode) -> Boolean): ScreenFinder = { screen ->
         screen.indexOfFirst(match).takeIf { it >= 0 }
     }
+
+    // Taller than any top bar/tray-style horizontal scroller, shorter than a
+    // genuine full-screen feed list — used to tell Instagram's Home feed list
+    // apart from its (separately, horizontally) scrollable stories tray.
+    private const val MIN_FEED_LIST_HEIGHT = 1000
 
     // ---- Snapchat ---------------------------------------------------------
 
@@ -128,10 +171,11 @@ object FeatureBlocks {
     )
 
     // ---- Instagram --------------------------------------------------------
-    // Messages and search only: every feed in the app is chosen by the
-    // algorithm, so the Home and Reels tabs are covered and their pages sent to
-    // Messages. The Search tab stays, but its Explore grid is blacked out below
-    // the search box, so you can still look people up.
+    // The algorithm-picked Home feed is blacked out (stories and the header —
+    // Create/switcher/notifications — stay visible and usable, so you can
+    // still open stories or switch to the Following feed yourself), Reels is
+    // sent to Messages, and the Search tab's Explore grid is blacked out below
+    // the search box so you can still look people up without the grid.
     // Instagram hides its view ids (all null), so these rules use the bottom
     // tabs' descriptions and selected state, which a device log confirmed.
 
@@ -142,19 +186,100 @@ object FeatureBlocks {
     private fun instagramTab(tab: String): ScreenFinder =
         first { it.desc == tab && it.text.isNullOrEmpty() && it.clickable }
 
-    private val instagramMessagesTab = instagramTab("message")
+    // Instagram has been moving the DM icon around (top-right <-> bottom nav)
+    // and A/B-testing its label through 2025-2026, so this matches on any of
+    // the descriptions seen in the wild rather than the single one originally
+    // observed ("message"). Widening this, rather than tightening it, is the
+    // safe direction: a miss here only means the redirect-to-Messages step
+    // below fails over to the plain block (see instagramTabToMessages). No
+    // text.isNullOrEmpty() check here (unlike instagramTab below): an unread
+    // badge would otherwise show up as this node's own text and break the match.
+    private val messageTabDescriptions =
+        setOf("message", "messages", "direct", "direct messages", "messenger", "inbox")
+    private val instagramMessagesTab: ScreenFinder =
+        first { it.desc in messageTabDescriptions && it.clickable }
 
-    /** The bottom-bar [tab] is the open one (and the Messages tab is there to go to). */
-    private fun instagramOnTab(tab: String): ScreenFinder = { screen ->
-        screen.indexOfFirst { it.desc == tab && it.selected && it.clickable }
-            .takeIf { it >= 0 && instagramMessagesTab(screen) != null }
+    /**
+     * The bottom-bar [tab] is the open one. This used to also require the
+     * Messages tab/icon to be visible on screen, on the assumption it's
+     * always there to redirect to — but Instagram's DM icon isn't reliably
+     * on screen (it isn't shown on the full-screen Reels tab at all, and its
+     * placement/label has been in flux), so that precondition made this
+     * finder silently fail to detect the Home/Reels tab being open whenever
+     * the DM icon happened to be missing or mislabeled — i.e. most of the
+     * time on Reels, and unpredictably on Home. The redirect step already
+     * has its own retry/failure handling if the Messages tab can't be found.
+     */
+    private fun instagramOnTab(tab: String): ScreenFinder = first {
+        it.desc == tab && it.selected && it.clickable
+    }
+
+    // The Home tab is open. Instagram's SELECTED flags on the bottom tabs can't
+    // be trusted for this (confirmed live): Home isn't flagged at all when it's
+    // just the tab the app opened on, and an old flag can linger — "Message"
+    // still flagged with the Home feed on screen — for seconds. So go by what's
+    // only on the Home feed: its header ("Instagram Home Feed") or its stories
+    // tray. Only with both scrolled away fall back to the flags.
+    private val otherMainTabs = setOf("reels", "search and explore", "profile")
+    private fun instagramHomeOpen(): ScreenFinder = { screen ->
+        val home = screen.indexOfFirst { it.desc == "home" && it.clickable }
+        val onFeed = screen.any {
+            it.desc == "reels tray container" ||
+                (it.desc?.startsWith("instagram") == true && it.desc.endsWith("feed"))
+        }
+        val otherSelected = screen.any {
+            it.clickable && it.selected && (it.desc in otherMainTabs || it.desc in messageTabDescriptions)
+        }
+        home.takeIf { it >= 0 && (onFeed || (screen[it].selected && !otherSelected)) }
     }
 
     /** Sends the [tab] page to Messages; if that ever fails, blocks it instead. */
-    private fun instagramTabToMessages(name: String, tab: String): List<Section> = listOf(
-        Section(name = name, detect = instagramOnTab(tab), redirect = listOf(instagramMessagesTab)),
-        Section(name = name, detect = instagramOnTab(tab))
+    private fun instagramTabToMessages(name: String, detect: ScreenFinder): List<Section> = listOf(
+        Section(name = name, detect = detect, redirect = listOf(instagramMessagesTab)),
+        Section(name = name, detect = detect)
     )
+
+    /**
+     * The algorithmic Home feed's whole list (the tallest scrollable view,
+     * header and stories tray included, down to the bottom bar). The shield
+     * over it stops the list from scrolling at all — so the black part never
+     * has to chase a moving edge — while still letting the stories and header
+     * be tapped. Gated to the Home tab via [instagramHomeOpen], so Search,
+     * Profile, Messages and the Following view are left alone.
+     */
+    private val instagramFeedShieldArea: AreaFinder = area@{ screen ->
+        if (instagramHomeOpen()(screen) == null) return@area null
+        val list = screen.filter { it.scrollable }
+            .maxByOrNull { n -> n.bounds?.let { it.bottom - it.top } ?: 0 }
+            ?.bounds ?: return@area null
+        val bottom = screen.filter { it.desc == "home" && it.clickable }.mapNotNull { it.bounds?.top }.minOrNull()
+            ?: list.bottom
+        Bounds(list.left, list.top, list.right, minOf(list.bottom, bottom)).takeIf { it.bottom > it.top }
+    }
+
+    /** Below the stories tray (or the header, with no stories); null once both are scrolled away. */
+    private val instagramFeedBlackTop: (List<ScreenNode>) -> Int? = { screen ->
+        screen.firstOrNull { it.desc == "reels tray container" }?.bounds?.bottom
+            ?: screen.firstOrNull { it.desc?.startsWith("instagram") == true }?.bounds?.bottom
+    }
+
+    /**
+     * The Home feed's list having been scrolled down at all (e.g. Instagram
+     * restoring an old scroll position on returning to Home). Picks the
+     * tallest node that reports room to scroll back, not the stories tray,
+     * whose own horizontal scroll state is unrelated. A [Section.wall] then
+     * scrolls it back to the top, where the shield's black lines up again.
+     */
+    private fun instagramFeedWall(): ScreenFinder = { screen ->
+        if (instagramHomeOpen()(screen) == null) {
+            null
+        } else {
+            screen.withIndex()
+                .filter { (_, n) -> n.canScrollBackward && (n.bounds?.let { it.bottom - it.top } ?: 0) > MIN_FEED_LIST_HEIGHT }
+                .maxByOrNull { (_, n) -> n.bounds?.let { it.bottom - it.top } ?: 0 }
+                ?.index
+        }
+    }
 
     /** The search box at the top of the Search tab (placeholder "Search with Meta AI"). */
     private val instagramSearchBox: ScreenFinder = first { it.editable }
@@ -185,8 +310,14 @@ object FeatureBlocks {
     }
 
     private val instagram = Feature(
-        sections = instagramTabToMessages("Feed", "home") +
-            instagramTabToMessages("Reels", "reels") +
+        sections = listOf(
+            Section(
+                name = "Feed",
+                detect = instagramFeedWall(),
+                wall = "Tap the dropdown at the top and choose Following to scroll your feed."
+            )
+        ) +
+            instagramTabToMessages("Reels", instagramOnTab("reels")) +
             // A reel opened from a chat or a profile: watch that one, but swiping
             // up to the next (algorithm-picked) reel steps back out. (On the
             // Reels tab itself the rules above already apply.)
@@ -197,10 +328,27 @@ object FeatureBlocks {
                 detect = first { it.labelStartsWith("reel by ") && it.desc?.contains("double tap") == true },
                 onlyFirst = "Just the reel you opened."
             ),
-        optionLabel = "Messages & search only: no feed, Reels or Explore",
-        summary = "💬 Messages & search only · feed & Reels hidden · Explore blacked out",
-        covers = listOf(instagramTab("home"), instagramTab("reels")),
-        blackouts = listOf(Blackout(instagramExploreGridArea, openedBy = { it.desc == "search and explore" }))
+        optionLabel = "Black out the Home feed, Reels & Explore (stories & the Following feed still work)",
+        summary = "⬛ Home feed blacked out & locked · stories & Following still work · Reels hidden · Explore blacked out",
+        // Home isn't covered: tapping it is fine, it just lands on the
+        // (blacked-out) algorithmic feed. Reels still is, since it's fully
+        // redirected away.
+        covers = listOf(instagramTab("reels")),
+        blackouts = listOf(
+            Blackout(instagramExploreGridArea, openedBy = { it.desc == "search and explore" })
+        ),
+        shield = Shield(
+            area = instagramFeedShieldArea,
+            blackTop = instagramFeedBlackTop,
+            // The feed-switcher dropdown opens a popup menu (its own window)
+            // over the feed; "Following" in it leads to the real feed.
+            popupOn = { it.desc?.startsWith("instagram") == true },
+            // Story bubbles: "kylabellani's story, 1 of 12, seen."
+            fullScreenOn = { it.desc?.contains("'s story") == true || it.desc?.startsWith("your story") == true },
+            openedBy = { it.desc == "home" },
+            activity = "com.instagram.android.activity.MainTabActivity",
+            markers = listOf("Instagram Home Feed", "reels tray container")
+        )
     )
 
     private val features = mapOf(
