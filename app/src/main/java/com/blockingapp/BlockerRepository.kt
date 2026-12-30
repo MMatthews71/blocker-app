@@ -119,7 +119,7 @@ class BlockerRepository private constructor(
 
 
     companion object {
-        const val MAX_BREAKS = 2
+        const val MAX_BREAKS = 1
         const val BREAK_DURATION_MS = 15L * 60 * 1000
         private const val MIN_DAY_MS = 20L * 60 * 60 * 1000
 

@@ -92,7 +92,7 @@ class BlockActivity : AppCompatActivity() {
     private fun updateUI() {
         scope.launch {
             val state = repository.getDailyState()
-            val remaining = BlockerRepository.MAX_BREAKS - state.breaksUsed
+            val remaining = (BlockerRepository.MAX_BREAKS - state.breaksUsed).coerceAtLeast(0)
             val mins = BlockerRepository.BREAK_DURATION_MS / 60000
 
             binding.tvBreaksRemaining.text =
@@ -106,7 +106,7 @@ class BlockActivity : AppCompatActivity() {
                 binding.btnBreak.isEnabled = false
                 binding.btnBreak.text = "No Breaks Left"
                 binding.tvStatus.text =
-                    "You've used all ${BlockerRepository.MAX_BREAKS} breaks today.\nBreaks reset at midnight."
+                    "You've used today's break.\nIt resets at midnight."
                 binding.tvStatus.visibility = View.VISIBLE
             }
         }

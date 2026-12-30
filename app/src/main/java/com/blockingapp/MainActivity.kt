@@ -112,10 +112,11 @@ class MainActivity : AppCompatActivity() {
     private fun updateStatusText() {
         val state = viewModel.dailyState.value ?: return
         val used = state.breaksUsed
-        val remaining = BlockerRepository.MAX_BREAKS - used
+        // Never negative: today may have used more breaks than a newly lowered limit.
+        val remaining = (BlockerRepository.MAX_BREAKS - used).coerceAtLeast(0)
         val breakMins = BlockerRepository.BREAK_DURATION_MS / 60000
         binding.tvBreakStatus.text =
-            "$used / ${BlockerRepository.MAX_BREAKS} breaks used today  •  $remaining remaining  •  ${breakMins}-min each"
+            "$used / ${BlockerRepository.MAX_BREAKS} break used today  •  $remaining remaining  •  ${breakMins} min"
     }
 
     private fun onAppTapped(app: AppInfo) {
